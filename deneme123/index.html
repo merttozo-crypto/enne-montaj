@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src blob: data:; media-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <title>DENEME123 montaj</title>
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#d5dbe0,#16191c);--panel:light-dark(#fff,#22272b);--soft:light-dark(#e6eaed,#30363c);--ink:light-dark(#0b0c0d,#f2f4f5);--mute:light-dark(#4d565e,#a9b2ba);--acc:#e8251a}
@@ -19,8 +20,8 @@ header h1{font-size:clamp(20px,5vw,30px)}
 header span{color:var(--mute);font-size:13px}
 #stage{position:relative;flex:1 1 auto;min-height:0}
 #c{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
-#tools{display:flex;gap:6px;overflow-x:auto;padding:4px 14px 8px;scrollbar-width:none}
-#tools button{flex:none;background:var(--panel);font-size:13px;min-height:40px}
+#tools{display:flex;flex-wrap:wrap;gap:6px;padding:4px 14px 8px}
+#tools button{flex:none;background:var(--panel);font-size:13px;min-height:40px;padding:0 10px}
 #tools button[aria-pressed=true]{background:var(--ink);color:var(--panel)}
 #cut{position:absolute;left:16px;right:16px;bottom:10px;display:none}
 #cut input{width:100%}
@@ -82774,7 +82775,8 @@ else {
   const core = blob('three-core', t => t);
   const mod = blob('three-module', t => t.split("from './three.core.js'").join(`from '${core}'`));
   const orb = blob('three-orbit', t => t.split("from 'three'").join(`from '${mod}'`));
-  Promise.all([import(mod), import(orb)]).then(([T, O]) => start(T, O.OrbitControls)).catch(e => fail('3B kütüphanesi açılamadı: ' + e.message));
+  Promise.all([import(mod), import(orb)]).then(([T, O]) => { [core, mod, orb].forEach(u => URL.revokeObjectURL(u)); start(T, O.OrbitControls); })
+    .catch(e => fail('3B kütüphanesi açılamadı: ' + e.message));
 }
 
 function start(T, OrbitControls) {
@@ -82879,9 +82881,11 @@ function start(T, OrbitControls) {
     if (!voice || !('speechSynthesis' in window)) return;
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text); u.lang = 'tr-TR'; u.rate = 1.0;
-    const tr = speechSynthesis.getVoices().find(v => /^tr/i.test(v.lang)); if (tr) u.voice = tr;
+    const tr = localVoice(); if (!tr) return;               // yalnız telefonun kendi sesi: metin dışarı gitmez (MN4)
+    u.voice = tr;
     speechSynthesis.speak(u);
   }
+  function localVoice() { return speechSynthesis.getVoices().find(v => /^tr/i.test(v.lang) && v.localService) || null; }
   function ui() {
     const st = D.steps[step - 1];
     $('num').textContent = showAll ? '✓' : step;
@@ -82917,20 +82921,17 @@ function start(T, OrbitControls) {
     anim.end = end;
   }
   const ease = k => 1 - (1 - k) ** 3;
-  let closeUntil = 0, closeDone = false;
+  let closeUntil = 0;
   function tick(now) {
     if (anim.length) {
       anim.forEach(a => {
         const k = Math.min(1, Math.max(0, (now - a.t0) / (a.kind === 'join' ? DUR * 1.6 : DUR)));
         if (a.kind === 'in') { if (now >= a.t0) { a.m.visible = true; place(a.m, a.m.userData.from.clone().multiplyScalar(1 - ease(k))); } }
-        else if (now >= a.t0) { place(a.m); a.m.position.addScaledVector(JOIN, 1 - ease(k)); }
+        else { place(a.m); a.m.position.addScaledVector(JOIN, 1 - ease(k)); }   // t0'a kadar önde bekler (sıçrama yok)
       });
       if (now > anim.end) {
         anim = []; layout();
-        if (playing) {
-          if ($('close').dataset.auto !== 'off') { closeUp(); closeUntil = now + HOLD; closeDone = true; }
-          else closeUntil = now + 500;
-        }
+        if (playing) { closeUp(); closeUntil = now + HOLD; }
       }
     } else if (playing && closeUntil && now > closeUntil) {
       closeUntil = 0;
@@ -83020,7 +83021,7 @@ function start(T, OrbitControls) {
     chunks = []; rec.ondataavailable = e => e.data.size && chunks.push(e.data);
     rec.onstop = () => {
       const b = new Blob(chunks, {type: rec.mimeType || 'video/webm'});
-      const a = $('dl'); a.href = URL.createObjectURL(b); a.download = D.name + '-montaj.' + (/mp4/.test(b.type) ? 'mp4' : 'webm');
+      const a = $('dl'); if (a.href.startsWith('blob:')) URL.revokeObjectURL(a.href); a.href = URL.createObjectURL(b); a.download = D.name + '-montaj.' + (/mp4/.test(b.type) ? 'mp4' : 'webm');
       a.style.display = 'block'; a.textContent = 'Videoyu indir (' + Math.round(b.size / 1e5) / 10 + ' MB)';
     };
     $('info').style.display = 'none'; picked = null; layout();
@@ -83031,12 +83032,12 @@ function start(T, OrbitControls) {
   function alertBox(t) { const box = $('info'); box.textContent = t; box.style.display = 'block'; }
 
   // --- düğmeler
-  const nextStep = () => { playing = false; go(showAll ? 1 : Math.min(step + 1, last), true); };
-  $('next').onclick = nextStep;
-  $('prev').onclick = () => { playing = false; go(showAll ? last : Math.max(1, step - 1), false); };
-  $('play').onclick = () => { playing = !playing; ui(); if (playing) go(showAll || step >= last ? 1 : step + 1, true); };
+  const halt = () => { playing = false; closeUntil = 0; stopRec(); };     // elle dokunuş oynatmayı ve kaydı bitirir
+  $('next').onclick = () => { halt(); go(showAll ? 1 : Math.min(step + 1, last), true); };
+  $('prev').onclick = () => { halt(); go(showAll ? last : Math.max(1, step - 1), false); };
+  $('play').onclick = () => { if (playing) { halt(); ui(); return; } playing = true; ui(); go(showAll || step >= last ? 1 : step + 1, true); };
   $('close').onclick = () => { if (!showAll && step) closeUp(); };
-  $('tAll').onclick = () => { playing = false; anim = []; if (showAll) go(step || 1, false); else { showAll = true; layout(); ui(); fitAll(700); } };
+  $('tAll').onclick = () => { halt(); anim = []; if (showAll) go(step || 1, false); else { showAll = true; layout(); ui(); fitAll(700); } };
   $('tExp').onclick = () => { exploded = !exploded; $('tExp').setAttribute('aria-pressed', exploded); layout(); if (autoCam) setTimeout(() => (showAll ? fitAll(700) : fitStep(700)), 0); };
   $('tCut').onclick = () => {
     const on = $('tCut').getAttribute('aria-pressed') !== 'true';
@@ -83049,14 +83050,15 @@ function start(T, OrbitControls) {
   $('tCam').onclick = () => { autoCam = !autoCam; $('tCam').setAttribute('aria-pressed', autoCam); };
   $('tVoice').onclick = () => {
     voice = !voice; $('tVoice').setAttribute('aria-pressed', voice);
-    if (voice) { if (!('speechSynthesis' in window)) { alertBox('Bu tarayıcıda sesli okuma yok.'); voice = false; return; }
+    if (voice) { if (!('speechSynthesis' in window)) { alertBox('Bu tarayıcıda sesli okuma yok.'); voice = false; $('tVoice').setAttribute('aria-pressed', false); return; }
+      if (!localVoice()) { alertBox('Telefonda yüklü Türkçe ses bulunamadı; internetten okunan ses kullanılmaz. Telefon ayarlarından Türkçe sesi indirip yeniden deneyin.'); voice = false; $('tVoice').setAttribute('aria-pressed', false); return; }
       const st = D.steps[step - 1]; say(st ? `Adım ${step}. ${st.title}` : 'Sesli anlatım açık'); }
     else if ('speechSynthesis' in window) speechSynthesis.cancel();
   };
   $('tRec').onclick = () => recording ? stopRec() : startRec();
 
   $('sub').textContent = `${parts.length} parça · ${last} adım · ${D.sheets.length} levha`;
-  if (D.errors) { $('warn').textContent = D.header.slice(1).join(' · '); $('warn').style.display = 'block'; }
+  if (D.header.length > 1) { $('warn').textContent = D.header.slice(1).join(' · '); $('warn').style.display = 'block'; }   // hata ve ONAY GEREKİR
   $('msg').style.display = 'none';
   resize(); layout(); ui();
   const f = frameBox(all.clone(), 0.95); ctl.target.copy(f.target); cam.position.copy(f.target).addScaledVector(DIR, f.pos.distanceTo(f.target));
